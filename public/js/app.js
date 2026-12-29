@@ -24,7 +24,8 @@ function draw() {
 }
 // اختصار من أيقونة التطبيق أو من الهاتف: ‎/?new=g
 let want = new URLSearchParams(location.search).get('new'); if (!Object.hasOwn(SH.OPEN, want)) want = null; if (location.search) history.replaceState(null, '', '/');
-let raf, later = false; const busy = () => { const e = document.activeElement; return app.contains(e) && /^(INPUT|TEXTAREA)$/.test(e.tagName) && !/radio|checkbox/.test(e.type) || (app.querySelector('details[open]') && !!app.querySelector('.tip:not([hidden])')); };
+const spot = {}; let raf, later = false; // كل تبويب يتذكر موضعه، ولمس التبويب المفتوح يعيد إلى أعلاه
+ const busy = () => { const e = document.activeElement; return app.contains(e) && /^(INPUT|TEXTAREA)$/.test(e.tagName) && !/radio|checkbox/.test(e.type) || (app.querySelector('details[open]') && !!app.querySelector('.tip:not([hidden])')); };
 /** الرسم المؤجل لا يقاطع من يكتب */
 const soon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (moving()) return void setTimeout(soon, 60); if (busy()) { later = true; return; } safe(); }); };
 const safe = () => { try { draw(); } catch (e) { console.error(e); app.innerHTML = `<main class="wrap"><div class="card empty" style="margin-top:80px"><h3>تعذّر عرض هذه الشاشة</h3><p>بياناتك محفوظة كما هي.</p><br><button type="button" class="btn main" data-act="tab" data-id="home">العودة إلى الرئيسية</button></div></main>`; } };
@@ -64,7 +65,7 @@ const pickFile = (title, text, accept, run, extra = '') => sheet({ title, kid: e
 const closeTop = () => stack.at(-1)?.close();
 A.reopen = key => openList(key);
 const cmd = {
-  tab(id) { A.tab = id; keep('tab', id); A.sumText = null; safe(); scrollTo(0, 0); }, kid(id) { if (!A.repo.child(id)) return; A.cid = id; keep('kid', id); A.sumText = null; A.note = ''; A.consent = false; A.logDay = null; safe(); toast(`السجل المفتوح الآن: ${kid().name}`); },
+  tab(id) { if (id === A.tab && seenTab) return void scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); spot[A.tab + A.cid] = scrollY; A.tab = id; keep('tab', id); A.sumText = null; safe(); scrollTo(0, spot[id + A.cid] || 0); }, kid(id) { if (!A.repo.child(id)) return; A.cid = id; keep('kid', id); A.sumText = null; A.note = ''; A.consent = false; A.logDay = null; safe(); toast(`السجل المفتوح الآن: ${kid().name}`); },
   new(id) { closeTop(); id === 'ketone' ? SH.openEv(null, 'ketone') : SH.OPEN[id]?.(); }, quick: () => SH.openQuick(), rec: id => SH.openRec(id), edit(id, el) { closeTop(); SH.OPEN[el.dataset.k](id); },
   async del(id) { const k = kid(), r = A.repo.recs(k.id).find(x => x.id === id); if (!r || !await confirmBox({ title: 'حذف هذا السجل؟', kid: k, text: `${SH.describe(r).title}، ${dateShort(r.t)} ${time(r.t)}. يمكنك استعادته من السجلات المحذوفة.`, yes: 'حذف', danger: 1 })) return; closeTop(); await A.repo.deleteRec(k.id, id); toast('حُذف السجل', { label: 'استعادة', run: () => A.repo.restoreRec(k.id, id) }); },
   day(id) { A.logDay = startOfDay(Number(id)); A.logMode = 'day'; cmd.tab('log'); }, step(id) { const d = addDays(A.logDay ?? startOfDay(Date.now()), Number(id)); A.logDay = Math.min(d, startOfDay(Date.now())); older(d); safe(); }, more() { A.logN += 21; if (A.logN > 150) older(addDays(Date.now(), -A.logN - 60)); safe(); },
