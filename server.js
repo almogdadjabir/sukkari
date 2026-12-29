@@ -1,5 +1,5 @@
 // سكّري الصغير: سيرفر بلا مكتبات خارجية. Node 22.13 أو أحدث.
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { promisify } from 'node:util'; import { DatabaseSync } from 'node:sqlite'; import { fileURLToPath } from 'node:url';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import zlib from 'node:zlib'; import { promisify } from 'node:util'; import { DatabaseSync } from 'node:sqlite'; import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(ROOT, 'public'), DATA = process.env.DATA_DIR || path.join(ROOT, 'data'), UP = path.join(DATA, 'uploads'), PORT = +process.env.PORT || 8080, HOST = process.env.HOST || '0.0.0.0', INSECURE = process.env.INSECURE_HTTP === '1', DAYS = 30;
 fs.mkdirSync(UP, { recursive: true, mode: 0o700 });
 export const db = new DatabaseSync(path.join(DATA, 'sukkari.db'));
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY, type TEXT NOT NULL, size INTEGER NOT NULL, user TEXT NOT NULL, created INTEGER NOT NULL);`);
 const scrypt = promisify(crypto.scrypt), sha = s => crypto.createHash('sha256').update(s).digest('hex'), PARAM = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const hashPw = async (pw, salt = crypto.randomBytes(16).toString('hex')) => ({ salt, hash: (await scrypt(pw, salt, 64, PARAM)).toString('hex') });
-const Q = { user: db.prepare('SELECT * FROM users WHERE name=?'), sess: db.prepare('SELECT s.expires, u.id, u.name FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?'), addSess: db.prepare('INSERT INTO sessions VALUES(?,?,?)'), delSess: db.prepare('DELETE FROM sessions WHERE token=?'), purge: db.prepare('DELETE FROM sessions WHERE expires<?'), get: db.prepare('SELECT body FROM docs WHERE path=?'), put: db.prepare('INSERT INTO docs VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET body=excluded.body, updated=excluded.updated'), list: db.prepare('SELECT id, body FROM docs WHERE coll=? ORDER BY id'), asset: db.prepare('SELECT * FROM assets WHERE id=?'), addAsset: db.prepare('INSERT INTO assets VALUES(?,?,?,?,?)') };
+const Q = { user: db.prepare('SELECT * FROM users WHERE name=?'), sess: db.prepare('SELECT s.expires, u.id, u.name FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?'), addSess: db.prepare('INSERT INTO sessions VALUES(?,?,?)'), delSess: db.prepare('DELETE FROM sessions WHERE token=?'), purge: db.prepare('DELETE FROM sessions WHERE expires<?'), get: db.prepare('SELECT body FROM docs WHERE path=?'), put: db.prepare('INSERT INTO docs VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET body=excluded.body, updated=excluded.updated'), list: db.prepare('SELECT id, body FROM docs WHERE coll=? AND updated>? ORDER BY id'), last: db.prepare('SELECT MAX(updated) m FROM docs'), asset: db.prepare('SELECT * FROM assets WHERE id=?'), addAsset: db.prepare('INSERT INTO assets VALUES(?,?,?,?,?)') };
 
 // ---------- المستندات ----------
 class Bad extends Error { constructor(code, status = 400) { super(code); this.code = code; this.status = status; } }
@@ -19,11 +19,13 @@ export function merge(a, b) { const o = { ...(isObj(a) ? a : {}) }; for (const k
 const segs = (p, even) => { if (typeof p !== 'string' || p.length > 1000) throw new Bad('invalid_argument'); const s = p.split('/'); if (s.length > 16 || (s.length % 2 === 0) !== even || s.some(x => !/^[\w.~:@+-]{1,200}$/.test(x) || x === '.' || x === '..')) throw new Bad('invalid_argument'); return s; };
 const read = p => { const r = Q.get.get(p); return r ? JSON.parse(r.body) : null; };
 const streams = new Set(), leases = new Map();
-function write(p, data) { const s = segs(p, true), body = JSON.stringify(data); if (body.length > 2_000_000) throw new Bad('invalid_argument'); Q.put.run(p, s.slice(0, -1).join('/'), s.at(-1), body, Date.now()); const m = `data: ${JSON.stringify({ path: p, data })}\n\n`; for (const r of streams) r.write(m); }
+// ساعة لا ترجع إلى الوراء: يطلب الجهاز ما تغيّر بعد آخر قراءة له فقط
+let clock = Q.last.get().m || 0; const tick = () => clock = Math.max(Date.now(), clock + 1);
+function write(p, data) { const s = segs(p, true), body = JSON.stringify(data); if (body.length > 2_000_000) throw new Bad('invalid_argument'); Q.put.run(p, s.slice(0, -1).join('/'), s.at(-1), body, tick()); const m = `data: ${JSON.stringify({ path: p, data })}\n\n`; for (const r of streams) r.write(m); }
 const OPS = { '==': (a, b) => a === b, '!=': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b };
 // كل عملية تتم في خطوة واحدة متزامنة، فلا تتداخل كتابتان
-function docOp({ op, path: p, data, where = [], limit = 1000, holder, ttlMs }) {
-  if (op === 'list') { segs(p, false); if (!Array.isArray(where) || where.some(w => !Array.isArray(w) || !Object.hasOwn(OPS, w[1]))) throw new Bad('invalid_argument'); return { docs: Q.list.all(p).map(r => ({ id: r.id, data: JSON.parse(r.body) })).filter(d => where.every(([f, o, v]) => d.data[f] !== undefined && OPS[o](d.data[f], v))).slice(0, Math.min(+limit || 1000, 1000)) }; }
+function docOp({ op, path: p, data, where = [], limit = 1000, since, holder, ttlMs }) {
+  if (op === 'list') { segs(p, false); if (!Array.isArray(where) || where.some(w => !Array.isArray(w) || !Object.hasOwn(OPS, w[1]))) throw new Bad('invalid_argument'); const full = !(Number.isFinite(since) && since <= clock); return { now: clock, full, docs: Q.list.all(p, full ? -1 : since).map(r => ({ id: r.id, data: JSON.parse(r.body) })).filter(d => where.every(([f, o, v]) => d.data[f] !== undefined && OPS[o](d.data[f], v))).slice(0, Math.min(+limit || 1000, 1000)) }; }
   segs(p, true); if (op === 'get') return { data: read(p) }; if (!isObj(data)) throw new Bad('invalid_argument');
   if (op === 'set') { write(p, merge({}, data)); return {}; }
   if (op === 'update') { const cur = read(p); if (!cur) throw new Bad('invalid_argument'); write(p, merge(cur, data)); return {}; }
@@ -45,10 +47,17 @@ async function login(req, res, b) {
 }
 
 // ---------- HTTP ----------
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }, UPLOAD = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }, UPLOAD = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 const json = (res, s, o) => { res.writeHead(s, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
 const body = (req, max) => new Promise((ok, no) => { const a = []; let n = 0; req.on('data', c => { n += c.length; if (n > max) { no(new Bad('too_large', 413)); req.destroy(); } else a.push(c); }); req.on('end', () => ok(Buffer.concat(a))); req.on('error', no); });
 const parse = async (req, max) => { try { return JSON.parse(await body(req, max)); } catch (e) { throw e instanceof Bad ? e : new Bad('invalid_argument'); } };
+// رقم البناء داخل مسار الملفات: لا يسأل الهاتف عنها مرة أخرى، ولا يختلط كود قديم بجديد بعد التحديث
+const BUILD = (() => { const h = crypto.createHash('sha256'), walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (TYPES[path.extname(f)]) h.update(path.relative(PUB, f)).update(fs.readFileSync(f)); } }; walk(PUB); return h.digest('hex').slice(0, 12); })();
+const stamp = html => html.replace(/(href|src)="\/(js|css|fonts)\//g, `$1="/v-${BUILD}/$2/`);
+// ضغط الردود: ستة أشهر من قراءات الحساس تصبح جزءًا صغيرًا من حجمها
+const gzip = promisify(zlib.gzip), brotli = promisify(zlib.brotliCompress), zipped = new Map(), accepts = req => { const a = String(req.headers['accept-encoding'] || ''); return /\bbr\b/.test(a) ? 'br' : /\bgzip\b/.test(a) ? 'gzip' : ''; };
+const squeeze = async (f, tag, enc) => { const k = `${f}|${enc}`, hit = zipped.get(k); if (hit?.tag === tag) return hit.z; const raw = await fs.promises.readFile(f), b = f.endsWith('.html') ? Buffer.from(stamp(raw.toString())) : raw, z = enc === 'br' ? await brotli(b, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) : await gzip(b, { level: 9 }); zipped.set(k, { tag, z }); return z; };
+const packed = async (req, res, o) => { const b = Buffer.from(JSON.stringify(o)); if (b.length < 1400 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) return json(res, 200, o); const z = await gzip(b, { level: 5 }); res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding', 'Content-Length': z.length }); res.end(z); };
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x'), p = url.pathname, H = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", ...(INSECURE ? {} : { 'Strict-Transport-Security': 'max-age=31536000' }) }; for (const k in H) res.setHeader(k, H[k]);
   if (p === '/healthz') { db.prepare('SELECT 1').get(); return json(res, 200, { ok: true }); }
@@ -58,7 +67,7 @@ async function handle(req, res) {
     const me = auth(req); if (!me) throw new Bad('unauthorized', 401);
     if (p === '/api/me') return json(res, 200, { id: me.id, name: me.name });
     if (p === '/api/logout' && req.method === 'POST') { Q.delSess.run(sha(token(req))); res.setHeader('Set-Cookie', cookie('', 0)); return json(res, 200, {}); }
-    if (p === '/api/db' && req.method === 'POST') { const b = await parse(req, 5_000_000); if (!isObj(b)) throw new Bad('invalid_argument'); return json(res, 200, docOp(b)); }
+    if (p === '/api/db' && req.method === 'POST') { const b = await parse(req, 5_000_000); if (!isObj(b)) throw new Bad('invalid_argument'); return packed(req, res, docOp(b)); }
     if (p === '/api/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' }); res.write('retry: 3000\n\n'); streams.add(res); const t = setInterval(() => auth(req) ? res.write(': ping\n\n') : res.end(), 25000); res.on('close', () => { clearInterval(t); streams.delete(res); }); return; }
     if (p === '/api/assets' && req.method === 'POST') { const type = String(req.headers['content-type'] || '').split(';')[0]; if (!UPLOAD.includes(type)) throw new Bad('unsupported_type', 415); const b = await body(req, 32 * 1024 * 1024); if (!b.length) throw new Bad('invalid_argument'); const id = crypto.randomBytes(18).toString('hex'); await fs.promises.writeFile(path.join(UP, id), b, { mode: 0o600 }); Q.addAsset.run(id, type, b.length, me.id, Date.now()); return json(res, 200, { id, url: '/_blob/' + id, sizeBytes: b.length, contentType: type }); }
     const a = p.startsWith('/_blob/') && Q.asset.get(p.slice(7)); if (a) { res.writeHead(200, { 'Content-Type': a.type, 'Content-Length': a.size, 'Cache-Control': 'private, max-age=86400' }); return fs.createReadStream(path.join(UP, a.id)).on('error', () => res.destroy()).pipe(res); }
@@ -66,8 +75,11 @@ async function handle(req, res) {
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new Bad('not_found', 404);
   if (p === '/' && !auth(req)) { res.writeHead(302, { Location: '/login.html', 'Cache-Control': 'no-store' }); return res.end(); }
-  let rel; try { rel = decodeURIComponent(p === '/' ? '/index.html' : p); } catch { throw new Bad('not_found', 404); } const f = path.join(PUB, path.normalize(rel)), type = TYPES[path.extname(f)]; if (!f.startsWith(PUB + path.sep) || !type) throw new Bad('not_found', 404);
-  let st; try { st = await fs.promises.stat(f); } catch { throw new Bad('not_found', 404); } const tag = `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`; res.setHeader('ETag', tag); res.setHeader('Cache-Control', 'no-cache'); if (req.headers['if-none-match'] === tag) { res.writeHead(304); return res.end(); }
+  const V = /^\/v-([0-9a-f]{12})(\/(?:js|css|fonts)\/.+)$/.exec(p); if (V && V[1] !== BUILD) throw new Bad('not_found', 404);
+  let rel; try { rel = decodeURIComponent(p === '/' ? '/index.html' : V ? V[2] : p); } catch { throw new Bad('not_found', 404); } const f = path.join(PUB, path.normalize(rel)), type = TYPES[path.extname(f)]; if (!f.startsWith(PUB + path.sep) || !type) throw new Bad('not_found', 404);
+  let st; try { st = await fs.promises.stat(f); } catch { throw new Bad('not_found', 404); } const tag = `"${BUILD}-${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`; res.setHeader('ETag', tag); res.setHeader('Cache-Control', V ? 'public, max-age=31536000, immutable' : 'no-cache'); if (req.headers['if-none-match'] === tag) { res.writeHead(304); return res.end(); }
+  if (/text|javascript|json|svg|manifest/.test(type) && st.size > 900) { const enc = accepts(req); if (enc) { const z = await squeeze(f, tag, enc); res.writeHead(200, { 'Content-Type': type, 'Content-Encoding': enc, 'Vary': 'Accept-Encoding', 'Content-Length': z.length }); return res.end(req.method === 'HEAD' ? undefined : z); } }
+  if (f.endsWith('.html')) { const h = Buffer.from(stamp(await fs.promises.readFile(f, 'utf8'))); res.writeHead(200, { 'Content-Type': type, 'Content-Length': h.length }); return res.end(req.method === 'HEAD' ? undefined : h); }
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size }); req.method === 'HEAD' ? res.end() : fs.createReadStream(f).pipe(res);
 }
 

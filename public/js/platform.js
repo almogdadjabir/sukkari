@@ -15,14 +15,14 @@
   const ok = (d, w) => w.every(([f, o, v]) => { const x = d[f]; return x !== undefined && ({ '==': x === v, '!=': x !== v, '<': x < v, '<=': x <= v, '>': x > v, '>=': x >= v })[o]; });
   const doc = path => ({ path, id: path.split('/').at(-1), get: async () => snap(path.split('/').at(-1), (await post('get', path)).data), set: data => post('set', path, { data }), update: data => post('update', path, { data }), acquire: o => post('acquire', path, o) });
   const coll = (path, w = [], n = 1000) => {
-    const read = async () => (await post('list', path, { where: w, limit: n })).docs;
+    const list = since => post('list', path, { where: w, limit: n, since }), read = async () => (await list()).docs;
     return {
       path, doc: id => doc(`${path}/${id}`), where: (f, o, v) => coll(path, [...w, [f, o, v]], n), limit: k => coll(path, w, k), get: async () => ({ docs: (await read()).map(d => snap(d.id, d.data)) }),
       onSnapshot(cb) {
-        const cur = new Map(); let first = true, dead = false, busy = false, again = false, t, seq = 0; const touched = new Map();
+        const cur = new Map(); let first = true, dead = false, busy = false, again = false, t, seq = 0, mark; const touched = new Map();
         const emit = ch => { if (dead || (!ch.length && !first)) return; first = false; const docs = [...cur].map(([id, d]) => snap(id, d)); cb({ docs, size: docs.length, empty: !docs.length, docChanges: () => ch, metadata: { fromCache: false, hasPendingWrites: false } }); };
         const l = { coll: path, apply(id, d) { touched.set(id, ++seq); if (first) return; if (d && !ok(d, w)) d = null; const had = cur.has(id); if (!d && !had) return; const type = !d ? 'removed' : had ? 'modified' : 'added', s = snap(id, d || cur.get(id)); d ? cur.set(id, d) : cur.delete(id); emit([{ type, doc: s }]); },
-          async load() { if (dead) return; if (busy) { again = true; return; } busy = true; clearTimeout(t); const s0 = seq; try { const L = await read(), seen = new Set(), ch = []; for (const { id, data } of L) { seen.add(id); if (!first && (touched.get(id) || 0) > s0) continue; if (JSON.stringify(cur.get(id)) !== JSON.stringify(data)) { ch.push({ type: cur.has(id) ? 'modified' : 'added', doc: snap(id, data) }); cur.set(id, data); } } for (const id of [...cur.keys()]) if (!seen.has(id) && !((touched.get(id) || 0) > s0)) { ch.push({ type: 'removed', doc: snap(id, cur.get(id)) }); cur.delete(id); } const f = first; emit(ch); if (f && seq > s0) again = true; } catch { t = setTimeout(l.load, 4000); } finally { busy = false; if (again) { again = false; l.load(); } } } };
+          async load() { if (dead) return; if (busy) { again = true; return; } busy = true; clearTimeout(t); const s0 = seq; try { const { docs: L, now, full } = await list(mark), seen = new Set(), ch = []; for (const { id, data } of L) { seen.add(id); if (!first && (touched.get(id) || 0) > s0) continue; if (JSON.stringify(cur.get(id)) !== JSON.stringify(data)) { ch.push({ type: cur.has(id) ? 'modified' : 'added', doc: snap(id, data) }); cur.set(id, data); } } if (full !== false) for (const id of [...cur.keys()]) if (!seen.has(id) && !((touched.get(id) || 0) > s0)) { ch.push({ type: 'removed', doc: snap(id, cur.get(id)) }); cur.delete(id); } const f = first; mark = now; emit(ch); if (f && seq > s0) again = true; } catch { t = setTimeout(l.load, 4000); } finally { busy = false; if (again) { again = false; l.load(); } } } };
         listeners.add(l); connect(); l.load(); return () => { dead = true; listeners.delete(l); };
       },
     };

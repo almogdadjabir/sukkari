@@ -1,0 +1,9 @@
+// تخزين محلي مشفّر (AES-GCM بمفتاح غير قابل للاستخراج) لطابور التعديلات غير المتزامنة
+const open = () => new Promise((ok, no) => { const r = indexedDB.open('sukkari', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+let dbp; const tx = async (mode, f) => { const d = await (dbp ||= open()); return new Promise((ok, no) => { const t = d.transaction('kv', mode), q = f(t.objectStore('kv')); t.oncomplete = () => ok(q.result); t.onerror = () => no(t.error); }); };
+let keyp; const key = () => keyp ||= (async () => { let k = await tx('readonly', s => s.get('key')); if (!k) { k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); await tx('readwrite', s => s.put(k, 'key')); } return k; })();
+export async function seal(name, value) { const iv = crypto.getRandomValues(new Uint8Array(12)), data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(), new TextEncoder().encode(JSON.stringify(value))); await tx('readwrite', s => s.put({ iv, data }, name)); }
+export async function unseal(name) { const b = await tx('readonly', s => s.get(name)); if (!b) return null; return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.iv }, await key(), b.data))); }
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+export async function hashPin(pin, salt = hex(crypto.getRandomValues(new Uint8Array(16)))) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']); return { salt, hash: hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 200000 }, k, 256)) }; }
+export const checkPin = async (pin, s) => (await hashPin(pin, s.salt)).hash === s.hash;

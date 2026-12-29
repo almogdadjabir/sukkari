@@ -1,0 +1,6 @@
+/data/
+/backups/
+/docker-compose.override.yml
+.env
+*.zip
+.DS_Store
