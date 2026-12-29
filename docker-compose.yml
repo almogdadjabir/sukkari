@@ -1,0 +1,20 @@
+name: sukkari
+services:
+  app:
+    build: .
+    container_name: sukkari
+    init: true
+    restart: unless-stopped
+    ports:
+      # localhost only: reachable by Nginx, never directly from the internet
+      - "127.0.0.1:${SUKKARI_PORT:-8095}:8080"
+    volumes:
+      - sukkari_data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+volumes:
+  sukkari_data:
+    name: sukkari_data

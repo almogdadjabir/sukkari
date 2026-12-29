@@ -1,0 +1,9 @@
+# Only if Nginx runs in a container: copy this file next to docker-compose.yml
+# and put the name of the network that your Nginx container uses.
+services:
+  app:
+    networks: [default, web]
+networks:
+  web:
+    external: true
+    name: CHANGE_ME_nginx_network
