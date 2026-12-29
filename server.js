@@ -76,7 +76,7 @@ async function handle(req, res) {
     throw new Bad('not_found', 404);
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new Bad('not_found', 404);
-  if (p === '/') { const me = auth(req); if (me) renew(req, res, me); }
+  if (p === '/' || p === '/login.html') { const me = auth(req); if (me) renew(req, res, me); if (me && p !== '/') { res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); return res.end(); } } // المسجَّل لا يُسأل مرة أخرى
   if (p === '/' && !auth(req)) { res.writeHead(302, { Location: '/login.html', 'Cache-Control': 'no-store' }); return res.end(); }
   const V = /^\/v-([0-9a-f]{12})(\/(?:js|css|fonts)\/.+)$/.exec(p); if (V && V[1] !== BUILD) throw new Bad('not_found', 404);
   let rel; try { rel = decodeURIComponent(p === '/' ? '/index.html' : V ? V[2] : p); } catch { throw new Bad('not_found', 404); } const f = path.join(PUB, path.normalize(rel)), type = TYPES[path.extname(f)]; if (!f.startsWith(PUB + path.sep) || !type) throw new Bad('not_found', 404);
