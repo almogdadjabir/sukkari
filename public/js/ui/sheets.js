@@ -1,15 +1,15 @@
 // نوافذ التسجيل. كل نافذة تُثبّت الطفل عند فتحها وتحفظ باسمه فقط.
 import { A, kid } from './ctx.js';
 import { esc, num, parseNum, prefs, time, ago, count, dateLong, dateShort, dateFull, dayKey, startOfDay, MIN, HOUR, DAY } from '../core/util.js';
-import { icon, pill, field, input, numf, bign, area, chips, strip, grp, seg, toggle, check, keypad, setv, when, readWhen, val, toast, sheet, confirmBox } from './kit.js';
+import { icon, pill, field, input, numf, bign, area, chips, strip, grp, seg, toggle, check, keypad, setv, when, readWhen, val, toast, sheet, confirmBox, forName } from './kit.js';
 import { checkGlucose, glu, unitLabel, fromMg, toMg } from '../domain/units.js';
 import { status, duplicate, trend } from '../domain/stats.js';
 import { computeDose, validatePlan, verificationCases, GUARD } from '../domain/dose.js';
 import { FOODS, toggleDish, dishesIn, lastSame } from '../domain/foods.js';
-import { KIND, CTX, SYM, CAT, ROLE, REASON, SITE, MEAL, ACT, INTENS, EV, TREAT, STATUS } from '../domain/labels.js';
+import { CTX, SYM, CAT, ROLE, REASON, SITE, MEAL, ACT, INTENS, EV, TREAT, STATUS } from '../domain/labels.js';
 export const UNITS = { mg: 'mg/dL', mmol: 'mmol/L' };
 export const note = (cls, ic, html) => `<div class="note ${cls}">${icon(ic, 22)}<div>${html}</div></div>`;
-export const forKid = k => 'لـ ' + k.name;
+export const forKid = k => forName(k.name);
 export const more = (label, html, open) => `<details class="mo" ${open ? 'open' : ''}><summary>${label}${icon('plus', 20)}</summary><div>${html}</div></details>`;
 const kv = (l, v, sub = '') => `<div class="kv"><span>${l}</span><b>${v}${sub ? `<small>${sub}</small>` : ''}</b></div>`, big = (l, sub, v, end = '') => `<div class="kv big"><span><b>${l}</b><small>${sub}</small></span><b class="${end ? '' : 'm'}">${v}${end ? `<small>${end}</small>` : ''}</b></div>`, act = (a, l, id = '', c = '') => `<button type="button" class="btn ${c}" data-act="${a}" data-id="${id}">${l}</button>`;
 export const tel = p => 'tel:' + esc(String(p).replace(/[^\d+]/g, ''));
@@ -20,11 +20,14 @@ const recOf = (k, id) => id ? A.repo.recs(k.id).find(r => r.id === id) : null;
 
 /** الحاسبة متاحة لهذا الطفل: خطة كاملة راجعها الطبيب */
 export const canCalc = k => { const p = A.repo.plan(k.id); return !validatePlan(p).length && (A.demo || !!p.verified); };
+const SAME = { g: 'توجد قراءة سكر مسجّلة', ins: 'توجد جرعة إنسولين مسجّلة', meal: 'توجد وجبة مسجّلة', act: 'يوجد نشاط مسجّل', hypo: 'توجد حالة انخفاض مسجّلة', ev: 'توجد حالة صحية مسجّلة' };
+/** عدد الساعات في رسائل المحرك بتمييزه الصحيح: 3 ساعات لا 3 ساعة. للعرض فقط */
+const tidy = m => m.replace(/قبل أقل من ([\d٠-٩]+) ساعة/, (x, n) => 'قبل أقل من ' + count(parseNum(n), 'ساعة', 'ساعتين', 'ساعات', 'ساعة'));
 async function commit(s, rec, msg, next) {
   const k = s.kid, now = Date.now(); if (!rec.t) { s.error('اختر وقتًا صحيحًا.'); return false; } if (rec.t > now + 2 * MIN) { s.error('الوقت في المستقبل. صحّح التاريخ والوقت.'); return false; }
   if (k.dob && dayKey(rec.t) < k.dob) { s.error('التاريخ أقدم من تاريخ ميلاد الطفل.'); return false; }
   const recs = A.repo.recs(k.id), same = rec.id && recs.find(r => r.id === rec.id)?.t === rec.t, d = same ? null : duplicate(recs, rec);
-  if (d && !await confirmBox({ title: 'سجل مشابه موجود', kid: k, text: `يوجد ${KIND[rec.k]} مسجّل ${time(d.t)}${d.k === 'g' ? ` بقيمة ${glu(d.v)}` : d.k === 'ins' ? ` بجرعة ${num(d.dose, 2)} وحدة` : ''}. هل تريد إضافة سجل آخر؟`, yes: 'نعم، سجل مختلف' })) return false;
+  if (d && !await confirmBox({ title: 'سجل مشابه موجود', kid: k, text: `${SAME[rec.k]} الساعة ${time(d.t)}${d.k === 'g' ? ` بقيمة ${glu(d.v)}` : d.k === 'ins' ? ` بجرعة ${num(d.dose, 2)} وحدة` : ''}. هل تريد إضافة سجل آخر؟`, yes: 'نعم، سجل مختلف' })) return false;
   const id = await A.repo.saveRec(k.id, rec); toast(msg || `حُفظ ${forKid(k)}`, rec.id ? null : [...(next ? [next] : []), { label: 'تراجع', run: async () => { await A.repo.deleteRec(k.id, id); toast('أُلغي السجل'); } }]); navigator.vibrate?.(8); return id;
 }
 
@@ -36,7 +39,8 @@ export function openG(id, pre = {}) {
     async onSave(s) {
       const raw = parseNum(val(s.el, 'v')), unit = val(s.el, 'unit'), c = checkGlucose(raw, unit); if (c.error) { s.error(c.error); return false; }
       const src = val(s.el, 'src'), rec = { id, k: 'g', t: readWhen(s.el), v: c.mg, raw, unit, src: src === 'cgm' ? 'cgm' : 'meter', ctx: val(s.el, 'ctx'), sym: val(s.el, 'sym'), note: val(s.el, 'note') || null };
-      if (!await commit(s, rec, `حُفظت القراءة ${num(raw)} ${forKid(k)}`)) return false; if (!r) setTimeout(() => after(k, rec), 60);
+      const next = !id && rec.ctx.includes('preMeal') && c.mg >= Math.max(R?.lo || 0, 70) ? { label: 'سجّل الوجبة', main: 1, run: () => A.cid === k.id ? openMeal() : toast(`افتح سجل ${k.name} أولًا`) } : null;
+      if (!await commit(s, rec, `حُفظت القراءة ${num(raw)} ${forKid(k)}`, next)) return false; if (!r) setTimeout(() => after(k, rec), 60);
     } });
 }
 /** إرشاد هادئ بعد قراءة خارج الحدود: يعرض خطة الطفل كما كُتبت ولا يقترح جرعة */
@@ -131,7 +135,7 @@ export function describe(r) {
   if (r.k === 'meal') return { ic: 'meal', title: r.name || MEAL[r.cat], sub: MEAL[r.cat], e: `${num(r.carbs, 0)} جم`, more: [['الكربوهيدرات', `${num(r.carbs, 0)} جم`], ['الوجبة', MEAL[r.cat]]] };
   if (r.k === 'act') return { ic: 'run', title: ACT[r.name] || r.name, sub: INTENS[r.int] || 'نشاط', e: `${num(r.dur, 0)} د`, more: [['المدة', `${num(r.dur, 0)} دقيقة`], ['الشدة', INTENS[r.int]]] };
   if (r.k === 'hypo') return { ic: 'low', cls: 'low', title: 'حالة انخفاض', sub: TREAT[r.treat] || '', e: r.v != null ? glu(r.v) : '', more: [['السكر', r.v != null ? `${glu(r.v)} ${unitLabel()}` : ''], ['العلاج', TREAT[r.treat]], ['كربوهيدرات العلاج', r.carbs != null ? `${num(r.carbs)} جم` : ''], ['الأعراض', j(SYM, r.sym)]] };
-  if (r.k === 'calc') return { ic: 'calc', title: r.ok ? `ناتج الحاسبة ${num(r.total, 2)} وحدة` : 'توقفت الحاسبة', sub: 'ليست جرعة مُعطاة', more: [['الخطة', `النسخة ${num(r.planVer)}`], ['السكر المُدخل', r.gv ? glu(r.gv) : ''], ['الكربوهيدرات', r.carbs ? `${num(r.carbs)} جم` : ''], ['سبب التوقف', (r.why || []).join(' ')]] };
+  if (r.k === 'calc') return { ic: 'calc', title: r.ok ? `ناتج الحاسبة ${num(r.total, 2)} وحدة` : 'توقفت الحاسبة', sub: 'ليست جرعة مُعطاة', more: [['الخطة', `النسخة ${num(r.planVer)}`], ['السكر المُدخل', r.gv ? glu(r.gv) : ''], ['الكربوهيدرات', r.carbs ? `${num(r.carbs)} جم` : ''], ['سبب التوقف', (r.why || []).map(tidy).join(' ')]] };
   return { ic: 'health', title: EV[r.type] || 'حالة صحية', sub: r.note || '', e: r.dur != null ? (r.type === 'sleep' ? `${num(r.dur / 60)} س` : `${num(r.dur)} د`) : r.val != null ? num(r.val) : '', more: [['القيمة', r.val != null ? num(r.val) : '']] };
 }
 export function openRec(id) {
@@ -163,7 +167,7 @@ export function openCalc(pre = {}) {
 }
 const hours = n => count(n, 'ساعة واحدة', 'ساعتان', 'ساعات', 'ساعة');
 function result(k, p, r, x) {
-  if (!r.ok) { const L = x.code === 'stack' && A.repo.recs(k.id).filter(z => z.k === 'ins' && z.role !== 'basal' && z.t <= Date.now() + 2 * MIN).at(-1), ph = k.doctor?.phone; return sheet({ kid: k, tone: 'low', cls: 'g16', title: 'لم تُحسب جرعة', body: `${r.blocks.map(b => note('stop', 'warn', esc(b.msg))).join('')}<div class="rows">${L ? kv('آخر جرعة', `${num(L.dose, 2)} وحدة`, `${time(L.t)}، ${ago(L.t)}`) + kv('أقل مدة بين جرعات التصحيح', hours(p.gap)) : kv('السكر المُدخل', `${glu(x.g)} ${unitLabel()}`) + (x.low ? kv('لا جرعة تحت', `${glu(p.hypo)} ${unitLabel()}`) : '') + (ph ? kv(esc(k.doctor.name || 'الطبيب'), `<a href="${tel(ph)}"><bdi dir="ltr">${esc(ph)}</bdi></a>`) : '')}</div>`, foot: x.low ? act('lowplan', 'عرض خطة الانخفاض', '', 'main') : act('close', 'حسنًا') }); }
+  if (!r.ok) { const L = x.code === 'stack' && A.repo.recs(k.id).filter(z => z.k === 'ins' && z.role !== 'basal' && z.t <= Date.now() + 2 * MIN).at(-1), ph = k.doctor?.phone; return sheet({ kid: k, tone: 'low', cls: 'g16', title: 'لم تُحسب جرعة', body: `${r.blocks.map(b => note('stop', 'warn', esc(tidy(b.msg)))).join('')}<div class="rows">${L ? kv('آخر جرعة', `${num(L.dose, 2)} وحدة`, `${time(L.t)}، ${ago(L.t)}`) + kv('أقل مدة بين جرعات التصحيح', hours(p.gap)) : kv('السكر المُدخل', `${glu(x.g)} ${unitLabel()}`) + (x.low ? kv('لا جرعة تحت', `${glu(p.hypo)} ${unitLabel()}`) : '') + (ph ? kv(esc(k.doctor.name || 'الطبيب'), `<a href="${tel(ph)}"><bdi dir="ltr">${esc(ph)}</bdi></a>`) : '')}</div>`, foot: x.low ? act('lowplan', 'عرض خطة الانخفاض', '', 'main') : act('close', 'حسنًا') }); }
   const s = sheet({ kid: k, cls: 'g16', title: 'ناتج الخطة', body: `<div class="dres"><b>${num(r.total, 2)}</b><span>وحدة، حساب وليس جرعة مُعطاة</span></div><div class="rows">${r.steps.map(z => big(z.label, /\d/.test(z.calc) ? `<bdi dir="ltr">${esc(z.calc)}</bdi>` : esc(z.calc), `<bdi dir="ltr">${num(z.v, 2)}</bdi>`)).join('')}${big('المجموع', 'قبل التقريب إلى الأسفل', num(r.raw, 2))}${kv('تدرّج الجرعة والحد الأقصى', `${num(p.inc, 2)} و${num(p.max, 2)}`)}</div>${r.warns.map(w => note('warn', 'warn', esc(w))).join('')}${r.total > 0 ? check('yes', `راجعت الأرقام، وتوافق ما أعرفه عن خطة ${esc(k.name)}. القرار لي وللفريق الطبي.`) : '<p>الناتج صفر حسب الخطة.</p>'}<small>إذا بدا الرقم غير مألوف فلا تعتمد عليه، وارجع إلى الخطة المكتوبة أو الفريق الطبي.</small>`, foot: r.total > 0 ? '<button type="button" class="btn main" id="go" disabled>المتابعة لتسجيل الجرعة بعد إعطائها</button>' : act('close', 'حسنًا') });
   const go = s.el.querySelector('#go'); if (go) { s.el.querySelector('#yes').onchange = e => { go.disabled = !e.target.checked; }; go.onclick = () => { s.close(); openIns(null, { dose: r.total, role: 'bolus', reason: x.mode === 'corr' ? 'corr' : r.steps.some(z => z.label === 'للتصحيح' && z.v > 0) ? 'both' : 'meal', calc: x.calc, gId: x.gId }); }; }
 }
@@ -186,7 +190,7 @@ export function openPlan() {
 }
 export function openVerify() {
   const k = kid(), p = A.repo.plan(k.id), c = verificationCases(p); if (!c.length) return openPlan();
-  const froms = [...new Set(c.map(x => x.from))], one = x => big(`سكر ${glu(x.v)}، ${x.carbs ? `وجبة ${num(x.carbs)} جم` : 'تصحيح'}`, !x.carbs ? 'بلا وجبة' : x.r.steps?.some(z => z.label === 'للتصحيح') ? 'وجبة وتصحيح' : 'عند الهدف', x.r.ok ? `${num(x.r.total, 2)} وحدة` : 'توقفت', x.r.ok ? (Math.abs(x.r.raw - x.r.total) < .005 ? 'بلا تقريب' : `قبل التقريب ${num(x.r.raw, 2)}`) : esc(x.r.blocks[0].msg.split('.')[0]));
+  const froms = [...new Set(c.map(x => x.from))], one = x => big(`سكر ${glu(x.v)}، ${x.carbs ? `وجبة ${num(x.carbs)} جم` : 'تصحيح'}`, !x.carbs ? 'بلا وجبة' : x.r.steps?.some(z => z.label === 'للتصحيح') ? 'وجبة وتصحيح' : 'عند الهدف', x.r.ok ? `${num(x.r.total, 2)} وحدة` : 'توقفت', x.r.ok ? (Math.abs(x.r.raw - x.r.total) < .005 ? 'بلا تقريب' : `قبل التقريب ${num(x.r.raw, 2)}`) : esc(tidy(x.r.blocks[0].msg).split('.')[0]));
   sheet({ kid: k, cls: 'g16', title: 'مراجعة الطبيب', save: 'توثيق موافقة الطبيب', body: `<p>اعرض هذه الأمثلة على الطبيب ليحسبها بنفسه ويقارنها. تبقى الحاسبة مقفلة حتى يوافق، ويُعاد ذلك مع كل تعديل للخطة.</p>${froms.map(f => grp('من ' + clock(f), `<div class="rows">${c.filter(x => x.from === f).map(one).join('')}</div>`)).join('')}${note('warn', 'warn', 'هذا التطبيق ليس جهازًا طبيًا معتمدًا، ولم يخضع لتحقق سريري مستقل. موافقة الطبيب هنا تخص هذه الأرقام فقط.')}${field('اسم الطبيب الذي راجعها', input('doc', { max: 80 }))}${check('ok', 'راجع الطبيب هذه الأمثلة ووافق على استخدام الحاسبة لهذا الطفل.')}`,
     async onSave(s) { const d = val(s.el, 'doc'); if (!d || !val(s.el, 'ok')) { s.error('اكتب اسم الطبيب وأكّد موافقته.'); return false; } await A.repo.verifyPlan(k.id, p.id, d); toast('وُثّقت المراجعة'); } });
 }

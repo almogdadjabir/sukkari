@@ -28,7 +28,7 @@ const C = 179, rv = v => 90 + (Math.min(Math.max(v, 50), 300) - 50) / 250 * 46;
 const pol = (r, h) => { const a = (h - 12) / 12 * Math.PI; return [C + r * Math.sin(a), C - r * Math.cos(a)]; }, P = (r, h) => pol(r, h).map(f).join(' ');
 const arc = (r, a, b) => `M${P(r, a)}A${r} ${r} 0 ${b - a > 12 ? 1 : 0} 1 ${P(r, b)}`, path = p => 'M' + p.map(x => P(rv(x[1]), x[0])).join('L');
 const base = R => (R ? `<circle cx="${C}" cy="${C}" r="${f((rv(R.lo) + rv(R.hi)) / 2)}" fill="none" stroke="${c('band')}" stroke-width="${f(rv(R.hi) - rv(R.lo))}"/>` : ''), rim = line(arc(154, 6.25, 17.75), c('amber'), 5) + line(arc(154, 18.25, 29.75), c('night'), 5);
-const ring = (w, body, pts, label, more, busy = []) => { const k = w / 358, z = 13 / Math.min(1, k); const lab = [[12, 'الظهر'], [18, digits(6) + ' م'], [24, 'منتصف الليل'], [6, digits(6) + ' ص']].filter(([h]) => h % 12 !== 6 || !busy.some(b => Math.abs(b - h) < 1)).map(([h, s]) => { const [a, b] = pol(168, h); return tx(a, b, s, { s: z }); }).join(''); return { svg: wrap(w, w, body + lab, label, '0 0 358 358'), pts: pts.map(p => ({ ...p, x: p.x * k, y: p.y * k })), ...more }; };
+const ring = (w, body, pts, label, more, busy = []) => { const k = w / 358, z = 13 / Math.min(1, k); const lab = [[12, 'الظهر'], [18, digits(6) + ' م'], [24, 'منتصف الليل'], [6, digits(6) + ' ص']].filter(([h]) => h % 12 !== 6 || !busy.some(b => Math.abs(b - h) < 1)).map(([h, s]) => { const [a, b] = pol(168, h), t = tx(a, b, s, { s: z }); return h === 12 ? `<g class="noon">${t}</g>` : t; }).join(''); return { svg: wrap(w, w, body + lab, label, '0 0 358 358'), pts: pts.map(p => ({ ...p, x: p.x * k, y: p.y * k })), ...more }; };
 const evOf = r => r.k === 'ins' ? ['syringe', r.role === 'basal' ? 'basal' : 'rapid', `${num(r.dose, 2)} وحدة ${r.name}`] : r.k === 'meal' ? ['meal', 'meal', `${MEAL[r.cat] || 'وجبة'}${r.carbs != null ? `: ${num(r.carbs, 0)} جم` : ''}`] : r.k === 'act' ? ['run', 'kt', ACT[r.name] || r.name] : r.k === 'hypo' ? ['low', 'low', 'حالة انخفاض'] : r.k === 'ev' && r.type !== 'sleep' ? ['health', 'kt', EV[r.type]] : null;
 /** رموز متقاربة في الوقت تتباعد بالتساوي حول وقتها حتى لا يغطي أحدها الآخر. الوقت الدقيق يظهر عند اللمس */
 const apart = l => { const g = Math.min(.78, 23 / (l.length || 1)), o = []; l.sort((a, b) => a.h - b.h).forEach((x, i) => { let b = { s: x.h - i * g, n: 1 }; while (o.length && o.at(-1).s / o.at(-1).n > b.s / b.n) { const p = o.pop(); b = { s: b.s + p.s, n: b.n + p.n }; } o.push(b); }); let i = 0; for (const b of o) for (let j = 0; j < b.n; j++, i++) l[i].h = b.s / b.n + i * g; return l; };
@@ -73,20 +73,21 @@ export function dayLine(w, { recs, day, range: R }) {
   lane(200, 'الإنسولين (وحدة)', ins.map(r => [r, r.dose, 2.8, r.role === 'basal' ? 'basal' : 'rapid', `${num(r.dose, 2)} وحدة ${r.name}`])); lane(254, 'الوجبات (جم)', meals.map(r => [r, r.carbs, .38, 'meal', `${MEAL[r.cat] || 'وجبة'}: ${num(r.carbs, 0)} جم`]));
   return { svg: wrap(w, 310, s, `منحنى السكر ليوم ${dateLong(day)}`), pts };
 }
-const cols = (w, n) => { const st = (w - X0 + 1.2) / n, bw = Math.min(20, st * .58); return { bw, x: i => X0 + i * st + (st - bw) / 2 - (st - bw) * .0455 }; };
+/** الأيام من اليمين إلى اليسار كشريط الأسبوع، والأرقام على اليمين. الساعات باتجاه القرص */
+const cols = (w, n) => { const st = (w - X0 + 1.2) / n, bw = Math.min(20, st * .58); return { bw, x: i => w - X0 - i * st - (st + bw) / 2 + (st - bw) * .0455 }; };
 const dayNames = (days, K, y) => { const k = Math.ceil(days.length / 7); return days.map((d, i) => i % k ? '' : tx(K.x(i) + K.bw / 2, y, days.length > 31 ? dateShort(d.t) : days.length <= 7 ? weekday(d.t).replace(/^ال/, '') : digits(new Date(d.t).getDate()), { s: days.length <= 7 ? 12 : 13 })).join(''); };
 /** متوسط كل يوم مع عمود من أدنى إلى أعلى قراءة */
 export function dailyChart(w, { days, range: R }) {
-  const D = days.filter(d => d.n), Y = scale(D.flatMap(d => [d.min, d.max]), 50, 300, 160, 10), K = cols(w, days.length), pts = [], r = Math.min(5, K.bw / 2 + 1); let s = R ? rect(X0, Y.y(R.hi), w - X0, Y.y(R.lo) - Y.y(R.hi), 'band', 6) : '';
-  for (const v of Y.t) s += tx(0, Y.y(v), Y.name(v), { a: 'start' });
+  const D = days.filter(d => d.n), Y = scale(D.flatMap(d => [d.min, d.max]), 50, 300, 160, 10), K = cols(w, days.length), pts = [], r = Math.min(5, K.bw / 2 + 1); let s = R ? rect(0, Y.y(R.hi), w - X0, Y.y(R.lo) - Y.y(R.hi), 'band', 6) : '';
+  for (const v of Y.t) s += tx(w, Y.y(v), Y.name(v), { a: 'end' });
   days.forEach((d, i) => { if (!d.n) return; const a = K.x(i) + K.bw / 2, y = Y.y(d.mean); s += rect(K.x(i), Y.y(d.max), K.bw, Math.max(K.bw, Y.y(d.min) - Y.y(d.max)), 'night', f(K.bw / 2)) + `<circle cx="${f(a)}" cy="${f(y)}" r="${f(r + 2)}" fill="${c('surface')}"/><circle cx="${f(a)}" cy="${f(y)}" r="${f(r)}" fill="${G(status(d.mean, R))}"/>`; pts.push({ x: a, y, t: `متوسط ${glu(d.mean)}`, s: `${dateShort(d.t)}: من ${glu(d.min)} إلى ${glu(d.max)}، ${cnt(d.n, 'قراءة')}`, day: d.t }); });
   return { svg: wrap(w, 190, s + dayNames(days, K, 180), 'متوسط السكر اليومي'), pts, head: ['اليوم', 'المتوسط', 'الأدنى', 'الأعلى', 'القراءات'], rows: D.map(d => [dateShort(d.t), glu(d.mean), glu(d.min), glu(d.max), num(d.n)]) };
 }
 function bars(w, days, parts, tip, label, ref) {
   const mx = Math.max(...days.map(d => parts(d).reduce((a, p) => a + (p[0] || 0), 0)), ref || 0, .001), st = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(x => mx / x <= 2.6) || mx, q = mx / st, top = q % 1 && q % 1 < .5 ? Math.ceil(mx * 1.02 / (st / 10) - 1e-9) * st / 10 : Math.ceil(q) * st, Y = v => 160 - v / top * 150, K = cols(w, days.length), pts = []; let s = '';
-  for (let v = 0; v <= top + .001; v += st) s += tx(0, Y(v), digits(v), { a: 'start' }) + rect(X0, Y(v), w - X0, 1, 'line');
+  for (let v = 0; v <= top + .001; v += st) s += tx(w, Y(v), digits(v), { a: 'end' }) + rect(0, Y(v), w - X0, 1, 'line');
   days.forEach((d, i) => { let b = 0; for (const [v, col] of parts(d)) { if (!v) continue; s += rect(K.x(i), Y(b + v), K.bw, Y(b) - Y(b + v) - 1.5, col, Math.min(3, K.bw / 2)); b += v; } if (b) pts.push({ x: K.x(i) + K.bw / 2, y: Y(b), ...tip(d), day: d.t }); });
-  if (ref) s += line(`M${X0} ${f(Y(ref))}H${w}`, c('ink-2'), 1.2, 'stroke-dasharray="1 5"');
+  if (ref) s += line(`M0 ${f(Y(ref))}H${w - X0}`, c('ink-2'), 1.2, 'stroke-dasharray="1 5"');
   return { svg: wrap(w, 190, s + dayNames(days, K, 180), label), pts };
 }
 export const insulinDays = (w, { days }) => ({ ...bars(w, days, d => [[d.basal, 'basal'], [d.bolus, 'rapid']], d => ({ t: `${num(d.tdd, 1)} وحدة`, s: `${dateShort(d.t)}: أساسي ${num(d.basal)}، مع الوجبات والتصحيح ${num(d.bolus)}` }), 'استهلاك الإنسولين اليومي'), head: ['اليوم', 'أساسي', 'وجبات وتصحيح', 'الإجمالي'], rows: days.filter(d => d.tdd).map(d => [dateShort(d.t), num(d.basal), num(d.bolus), num(d.tdd)]) });
