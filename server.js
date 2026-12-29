@@ -1,6 +1,6 @@
 // سكّري الصغير: سيرفر بلا مكتبات خارجية. Node 22.13 أو أحدث.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import zlib from 'node:zlib'; import { promisify } from 'node:util'; import { DatabaseSync } from 'node:sqlite'; import { fileURLToPath } from 'node:url';
-const ROOT = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(ROOT, 'public'), DATA = process.env.DATA_DIR || path.join(ROOT, 'data'), UP = path.join(DATA, 'uploads'), PORT = +process.env.PORT || 8080, HOST = process.env.HOST || '0.0.0.0', INSECURE = process.env.INSECURE_HTTP === '1', DAYS = 30;
+const ROOT = path.dirname(fileURLToPath(import.meta.url)), PUB = path.join(ROOT, 'public'), DATA = process.env.DATA_DIR || path.join(ROOT, 'data'), UP = path.join(DATA, 'uploads'), PORT = +process.env.PORT || 8080, HOST = process.env.HOST || '0.0.0.0', INSECURE = process.env.INSECURE_HTTP === '1', DAYS = 180;
 fs.mkdirSync(UP, { recursive: true, mode: 0o700 });
 export const db = new DatabaseSync(path.join(DATA, 'sukkari.db'));
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY, type TEXT NOT NULL, size INTEGER NOT NULL, user TEXT NOT NULL, created INTEGER NOT NULL);`);
 const scrypt = promisify(crypto.scrypt), sha = s => crypto.createHash('sha256').update(s).digest('hex'), PARAM = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const hashPw = async (pw, salt = crypto.randomBytes(16).toString('hex')) => ({ salt, hash: (await scrypt(pw, salt, 64, PARAM)).toString('hex') });
-const Q = { user: db.prepare('SELECT * FROM users WHERE name=?'), sess: db.prepare('SELECT s.expires, u.id, u.name FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?'), addSess: db.prepare('INSERT INTO sessions VALUES(?,?,?)'), delSess: db.prepare('DELETE FROM sessions WHERE token=?'), purge: db.prepare('DELETE FROM sessions WHERE expires<?'), get: db.prepare('SELECT body FROM docs WHERE path=?'), put: db.prepare('INSERT INTO docs VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET body=excluded.body, updated=excluded.updated'), list: db.prepare('SELECT id, body FROM docs WHERE coll=? AND updated>? ORDER BY id'), last: db.prepare('SELECT MAX(updated) m FROM docs'), asset: db.prepare('SELECT * FROM assets WHERE id=?'), addAsset: db.prepare('INSERT INTO assets VALUES(?,?,?,?,?)') };
+const Q = { user: db.prepare('SELECT * FROM users WHERE name=?'), sess: db.prepare('SELECT s.expires, u.id, u.name FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?'), renew: db.prepare('UPDATE sessions SET expires=? WHERE token=?'), addSess: db.prepare('INSERT INTO sessions VALUES(?,?,?)'), delSess: db.prepare('DELETE FROM sessions WHERE token=?'), purge: db.prepare('DELETE FROM sessions WHERE expires<?'), get: db.prepare('SELECT body FROM docs WHERE path=?'), put: db.prepare('INSERT INTO docs VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET body=excluded.body, updated=excluded.updated'), list: db.prepare('SELECT id, body FROM docs WHERE coll=? AND updated>? ORDER BY id'), last: db.prepare('SELECT MAX(updated) m FROM docs'), asset: db.prepare('SELECT * FROM assets WHERE id=?'), addAsset: db.prepare('INSERT INTO assets VALUES(?,?,?,?,?)') };
 
 // ---------- المستندات ----------
 class Bad extends Error { constructor(code, status = 400) { super(code); this.code = code; this.status = status; } }
@@ -37,6 +37,8 @@ function docOp({ op, path: p, data, where = [], limit = 1000, since, holder, ttl
 const fails = new Map(), WIN = 15 * 60000, count = k => { const f = fails.get(k); return f && Date.now() - f.t < WIN ? f.n : 0; }, fail = k => fails.set(k, { n: count(k) + 1, t: count(k) ? fails.get(k).t : Date.now() });
 const NAME = INSECURE ? 'sk' : '__Host-sk', cookie = (v, age) => `${NAME}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${INSECURE ? '' : '; Secure'}`;
 const token = req => (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(NAME + '='))?.slice(NAME.length + 1), auth = req => { const t = token(req); return t ? Q.sess.get(sha(t), Date.now()) : null; };
+// من يستخدم التطبيق يبقى مسجّل الدخول: تتجدد المدة مرة في اليوم على الأكثر
+const renew = (req, res, me) => { const end = Date.now() + DAYS * 864e5; if (end - me.expires < 864e5) return; const t = token(req); Q.renew.run(end, sha(t)); res.setHeader('Set-Cookie', cookie(t, DAYS * 86400)); };
 const DUMMY = await hashPw('dummy');
 async function login(req, res, b) {
   const ip = 'ip:' + (req.headers['x-real-ip'] || req.socket.remoteAddress), name = String(b.username || '').toLowerCase().slice(0, 60), un = 'u:' + name; if (count(ip) >= 10 || count(un) >= 10) throw new Bad('rate_limited', 429);
@@ -64,7 +66,7 @@ async function handle(req, res) {
   if (req.method === 'POST' && req.headers['x-sukkari'] !== '1') throw new Bad('forbidden', 403);
   if (p === '/api/login' && req.method === 'POST') return login(req, res, await parse(req, 5000));
   if (p.startsWith('/api/') || p.startsWith('/_blob/')) {
-    const me = auth(req); if (!me) throw new Bad('unauthorized', 401);
+    const me = auth(req); if (!me) throw new Bad('unauthorized', 401); renew(req, res, me);
     if (p === '/api/me') return json(res, 200, { id: me.id, name: me.name });
     if (p === '/api/logout' && req.method === 'POST') { Q.delSess.run(sha(token(req))); res.setHeader('Set-Cookie', cookie('', 0)); return json(res, 200, {}); }
     if (p === '/api/db' && req.method === 'POST') { const b = await parse(req, 5_000_000); if (!isObj(b)) throw new Bad('invalid_argument'); return packed(req, res, docOp(b)); }
@@ -74,6 +76,7 @@ async function handle(req, res) {
     throw new Bad('not_found', 404);
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new Bad('not_found', 404);
+  if (p === '/') { const me = auth(req); if (me) renew(req, res, me); }
   if (p === '/' && !auth(req)) { res.writeHead(302, { Location: '/login.html', 'Cache-Control': 'no-store' }); return res.end(); }
   const V = /^\/v-([0-9a-f]{12})(\/(?:js|css|fonts)\/.+)$/.exec(p); if (V && V[1] !== BUILD) throw new Bad('not_found', 404);
   let rel; try { rel = decodeURIComponent(p === '/' ? '/index.html' : V ? V[2] : p); } catch { throw new Bad('not_found', 404); } const f = path.join(PUB, path.normalize(rel)), type = TYPES[path.extname(f)]; if (!f.startsWith(PUB + path.sep) || !type) throw new Bad('not_found', 404);
