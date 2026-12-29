@@ -13,7 +13,7 @@ export const rubber = (x, d) => x * d * .55 / (d + .55 * Math.abs(x));
 
 /** دخول النافذة وخروجها على المسار نفسه، مع السحب للإغلاق على الهاتف */
 export function sheetMotion(d, onDismiss) {
-  const mode = () => matchMedia('(max-width:699px)').matches ? 'y' : matchMedia('(min-width:1024px)').matches && !d.classList.contains('ask') ? 'x' : 'pop';
+  const mode = () => d.classList.contains('ask') ? 'pop' : matchMedia('(max-width:699px)').matches ? 'y' : matchMedia('(min-width:1024px)').matches ? 'x' : 'pop';
   const sign = () => getComputedStyle(d).direction === 'rtl' ? -1 : 1, size = () => mode() === 'y' ? d.offsetHeight : mode() === 'x' ? d.offsetWidth : 100;
   let pos = 0, off = 0, stop = () => { }, still = () => { }, S = 1, shown = false; const foot = () => d.querySelector('footer');
   const put = p => { pos = p; const m = mode(), o = Math.max(0, Math.min(1, 1 - p / S)); d.style.setProperty('--o', o.toFixed(3)); if (m === 'y') d.style.transform = p + off ? `translate3d(0,${(p + off).toFixed(1)}px,0)` : ''; else if (m === 'x') d.style.transform = p ? `translate3d(${(sign() * p).toFixed(1)}px,0,0)` : ''; else { d.style.transform = p ? `scale(${(1 - .05 * p / S).toFixed(4)})` : ''; d.style.opacity = o; } };
@@ -60,7 +60,7 @@ export function swipeable(root, sel, can, go) {
 }
 /** أثر الضغط يظهر لحظة اللمس: الصغير ينكمش أكثر والكبير أقل */
 export function pressable(root = document) {
-  let on = null; const off = () => { on?.classList.remove('is-pressed'); on = null; }, T = 'button:not(:disabled),a.btn,a.r,.chips label,.quick button';
-  root.addEventListener('pointerdown', e => { off(); const el = e.target.closest?.(T); if (!el || el.closest('.seg')) return; const r = el.getBoundingClientRect(), m = Math.max(r.width, r.height); el.style.setProperty('--s', Math.max(.94, 1 - 12 / m).toFixed(3)); el.classList.add('is-pressed'); on = el; }, { passive: true });
+  let on = null; const off = () => { on?.classList.remove('is-pressed'); on = null; }, T = 'button:not(:disabled),a.btn,a.r,.chips label';
+  root.addEventListener('pointerdown', e => { off(); const el = e.target.closest?.(T); if (!el || el.closest('.seg,.stage')) return; const r = el.getBoundingClientRect(), m = Math.max(r.width, r.height); el.style.setProperty('--s', Math.max(.94, 1 - 12 / m).toFixed(3)); el.classList.add('is-pressed'); on = el; }, { passive: true });
   for (const t of ['pointerup', 'pointercancel', 'dragstart']) root.addEventListener(t, off, { passive: true }); addEventListener('blur', off); addEventListener('scroll', off, { passive: true, capture: true });
 }

@@ -6,7 +6,7 @@ import { status, hourly, quantile } from '../domain/stats.js';
 import { STATUS, CAT, KIND, ACT, EV, MEAL } from '../domain/labels.js';
 import { prefs } from '../core/util.js';
 const v = n => `var(--${n})`;
-export const SCREEN = { ink: v('ink'), sub: v('sub'), grid: v('grid'), bg: v('card'), in: v('in'), low: v('low'), high: v('high'), none: v('sub'), band: v('band'), s1: v('s1'), s2: v('s2'), s3: v('s3'), s4: v('s4'), s5: v('s5'), line: v('line') };
+export const SCREEN = { ink: v('ink'), sub: v('ink-2'), grid: v('line'), bg: v('surface'), in: v('in'), low: v('low'), high: v('high'), none: v('ink-2'), band: v('in-soft'), s1: v('rapid'), s2: v('meal'), s3: v('kt'), s4: v('basal'), s5: v('high-graph'), line: v('field') };
 export const PRINT = { ink: '#191919', sub: '#5c5c62', grid: '#e4e4e8', bg: '#ffffff', in: '#0a8f1f', low: '#cf2f30', high: '#d97a00', none: '#5c5c62', band: '#e3f4e6', s1: '#257de0', s2: '#f47230', s3: '#00b894', s4: '#f2a600', s5: '#ee7fac', line: '#8a8a92' };
 export const HERO = { ink: '#fff', sub: 'rgba(255,255,255,.85)', grid: 'rgba(255,255,255,.2)', bg: 'transparent', in: '#fff', low: '#fff', high: '#fff', none: '#fff', band: 'rgba(255,255,255,.16)', line: 'rgba(255,255,255,.75)', s1: '#fff', s2: '#fff', s3: '#fff' };
 export const CATC = { rapid: 's1', short: 's2', inter: 's3', long: 's4', custom: 's5' };
