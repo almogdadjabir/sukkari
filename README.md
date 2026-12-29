@@ -8,19 +8,10 @@ Add an **A** record: name `sukkari`, value = your server's IP.
 Check it: `dig +short sukkari.amanapos.com` must print that IP.
 
 ## 2. Upload and start
-On the server, once:
+Commit and push from your computer first. Then on the server:
 
-    ssh USER@SERVER_IP
-    sudo mkdir -p /opt/sukkari && sudo chown $USER /opt/sukkari
     df -h /          # the build needs about 1 GB free
-
-On your computer, inside this folder (do not use the old `sukkari.zip`: it lacks
-`public/js/data` and the app cannot start without it):
-
-    rsync -av --exclude .git --exclude .DS_Store --exclude /data ./ USER@SERVER_IP:/opt/sukkari/
-
-On the server:
-
+    cd /opt && git clone https://github.com/almogdadjabir/sukkari.git
     cd /opt/sukkari && ls public/js/data      # demo.js docstore.js repo.js vault.js
     docker compose up -d --build
     curl http://127.0.0.1:8095/healthz        # {"ok":true}
@@ -32,8 +23,8 @@ This is its own compose project. You do not edit the compose file of your POS.
 
 ## 3. Create the accounts (one per parent)
 
-    docker compose exec app node server.js adduser baba
-    docker compose exec app node server.js adduser mama
+    docker compose exec sukkari node server.js adduser baba
+    docker compose exec sukkari node server.js adduser mama
 
 It asks for a password of 12+ characters. There is no public sign-up.
 Every account can see and edit every child.
@@ -74,7 +65,7 @@ Traefik, Caddy or Nginx Proxy Manager: do steps 1 and 2, then point the subdomai
 ## 5. Check that data survives, before entering real records
 
     docker compose up -d --force-recreate
-    docker compose exec app node server.js users       # your accounts must still be listed
+    docker compose exec sukkari node server.js users       # your accounts must still be listed
 
 ## 6. Open it
 Open `https://sukkari.amanapos.com` and sign in. On iPhone: Share, then Add to Home Screen.
@@ -86,7 +77,7 @@ the restore button on the first screen here (or Settings > Restore). Photos, upl
 ## Backups (do this on day one)
 
     crontab -e
-    0 3 * * * cd /opt/sukkari && docker compose exec -T app node server.js backup && docker compose cp app:/data/backups ./
+    0 3 * * * cd /opt/sukkari && docker compose exec -T sukkari node server.js backup && docker compose cp sukkari:/data/backups ./
 
 This keeps the last 14 inside the volume and copies them to `/opt/sukkari/backups`.
 Copy that folder to another machine as well: it holds unencrypted health data.
@@ -109,12 +100,13 @@ statistics, the units, the reminders and the dish picker against hand-worked ans
 ## Useful commands
 
     docker compose logs -f                               # logs
-    docker compose exec app node server.js users         # list accounts
-    docker compose exec app node server.js adduser baba  # existing name = new password
-    docker compose exec app node server.js deluser mama
-    docker compose exec app node server.js resetpin      # forgotten app PIN
+    docker compose exec sukkari node server.js users         # list accounts
+    docker compose exec sukkari node server.js adduser baba  # existing name = new password
+    docker compose exec sukkari node server.js deluser mama
+    docker compose exec sukkari node server.js resetpin      # forgotten app PIN
 
-Update: run the `rsync` line from step 2 again, then `docker compose up -d --build`.
+Update: push from your computer, then on the server
+`cd /opt/sukkari && git pull && docker compose up -d --build`.
 Data stays in the `sukkari_data` volume. **Never run `docker compose down -v`: `-v` deletes it.**
 
 | Problem | Check |

@@ -1,7 +1,8 @@
 # Only if Nginx runs in a container: copy this file next to docker-compose.yml
 # and put the name of the network that your Nginx container uses.
+# The service must not be called "app": Amana's backend already uses that name there.
 services:
-  app:
+  sukkari:
     networks: [default, web]
 networks:
   web:

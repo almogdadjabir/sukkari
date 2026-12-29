@@ -1,6 +1,6 @@
 name: sukkari
 services:
-  app:
+  sukkari:
     build: .
     container_name: sukkari
     init: true
