@@ -7,7 +7,7 @@ import { STATUS, ACT, EV, MEAL } from '../domain/labels.js';
 import { glyph } from './kit.js';
 const c = n => `var(--${n})`, f = x => +x.toFixed(2), G = s => c(s === 'none' ? 'ink-2' : s + '-graph');
 /** نص صغير، وy مركزه العمودي */
-const tx = (x, y, s, o = {}) => `<text x="${f(x)}" y="${f(y + 4)}" fill="${c(o.c || 'ink-2')}" font-size="${o.s || 11}" font-weight="500" text-anchor="${o.a || 'middle'}" direction="ltr">${/[\u0621-\u064A]/.test(s) ? `\u2067${esc(s)}\u2069` : esc(s)}</text>`;
+const tx = (x, y, s, o = {}) => `<text x="${f(x)}" y="${f(y + 4)}" fill="${c(o.c || 'ink-2')}" font-size="${o.s || 13}" font-weight="500" text-anchor="${o.a || 'middle'}" direction="ltr">${/[\u0621-\u064A]/.test(s) ? `\u2067${esc(s)}\u2069` : esc(s)}</text>`;
 const wrap = (w, h, body, label, box = `0 0 ${w} ${h}`) => `<svg viewBox="${box}" width="${f(w)}" height="${f(h)}" role="img" aria-label="${esc(label)}">${body}</svg>`;
 const rect = (x, y, w, h, fill, r = 0) => `<rect x="${f(x)}" y="${f(y)}" width="${f(Math.max(w, .01))}" height="${f(Math.max(h, .01))}" rx="${r}" fill="${c(fill)}"/>`;
 const line = (d, col, w, extra = '') => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
@@ -27,21 +27,21 @@ const runs = l => { const o = []; let p; for (const r of l) { if (p && r.t - p.t
 const C = 179, rv = v => 90 + (Math.min(Math.max(v, 50), 300) - 50) / 250 * 46;
 const pol = (r, h) => { const a = (h - 12) / 12 * Math.PI; return [C + r * Math.sin(a), C - r * Math.cos(a)]; }, P = (r, h) => pol(r, h).map(f).join(' ');
 const arc = (r, a, b) => `M${P(r, a)}A${r} ${r} 0 ${b - a > 12 ? 1 : 0} 1 ${P(r, b)}`, path = p => 'M' + p.map(x => P(rv(x[1]), x[0])).join('L');
-const base = R => (R ? `<circle cx="${C}" cy="${C}" r="${f((rv(R.lo) + rv(R.hi)) / 2)}" fill="none" stroke="${c('in-soft')}" stroke-width="${f(rv(R.hi) - rv(R.lo))}"/>` : ''), rim = line(arc(154, 6.25, 17.75), c('amber'), 5) + line(arc(154, 18.25, 29.75), c('night'), 5);
-const ring = (w, body, pts, label, more) => { const k = w / 358, z = 11 / Math.min(1, k); const lab = [[12, 'الظهر'], [18, digits(6) + ' م'], [24, 'منتصف الليل'], [6, digits(6) + ' ص']].map(([h, s]) => { const [a, b] = pol(168, h); return tx(a, b, s, { s: z }); }).join(''); return { svg: wrap(w, w, body + lab, label, '0 0 358 358'), pts: pts.map(p => ({ ...p, x: p.x * k, y: p.y * k })), ...more }; };
+const base = R => (R ? `<circle cx="${C}" cy="${C}" r="${f((rv(R.lo) + rv(R.hi)) / 2)}" fill="none" stroke="${c('band')}" stroke-width="${f(rv(R.hi) - rv(R.lo))}"/>` : ''), rim = line(arc(154, 6.25, 17.75), c('amber'), 5) + line(arc(154, 18.25, 29.75), c('night'), 5);
+const ring = (w, body, pts, label, more, busy = []) => { const k = w / 358, z = 13 / Math.min(1, k); const lab = [[12, 'الظهر'], [18, digits(6) + ' م'], [24, 'منتصف الليل'], [6, digits(6) + ' ص']].filter(([h]) => h % 12 !== 6 || !busy.some(b => Math.abs(b - h) < 1)).map(([h, s]) => { const [a, b] = pol(168, h); return tx(a, b, s, { s: z }); }).join(''); return { svg: wrap(w, w, body + lab, label, '0 0 358 358'), pts: pts.map(p => ({ ...p, x: p.x * k, y: p.y * k })), ...more }; };
 const evOf = r => r.k === 'ins' ? ['syringe', r.role === 'basal' ? 'basal' : 'rapid', `${num(r.dose, 2)} وحدة ${r.name}`] : r.k === 'meal' ? ['meal', 'meal', `${MEAL[r.cat] || 'وجبة'}${r.carbs != null ? `: ${num(r.carbs, 0)} جم` : ''}`] : r.k === 'act' ? ['run', 'kt', ACT[r.name] || r.name] : r.k === 'hypo' ? ['low', 'low', 'حالة انخفاض'] : r.k === 'ev' && r.type !== 'sleep' ? ['health', 'kt', EV[r.type]] : null;
 /** رموز متقاربة في الوقت تتباعد بالتساوي حول وقتها حتى لا يغطي أحدها الآخر. الوقت الدقيق يظهر عند اللمس */
-const apart = l => { const g = Math.min(.65, 23 / (l.length || 1)), o = []; l.sort((a, b) => a.h - b.h).forEach((x, i) => { let b = { s: x.h - i * g, n: 1 }; while (o.length && o.at(-1).s / o.at(-1).n > b.s / b.n) { const p = o.pop(); b = { s: b.s + p.s, n: b.n + p.n }; } o.push(b); }); let i = 0; for (const b of o) for (let j = 0; j < b.n; j++, i++) l[i].h = b.s / b.n + i * g; return l; };
+const apart = l => { const g = Math.min(.78, 23 / (l.length || 1)), o = []; l.sort((a, b) => a.h - b.h).forEach((x, i) => { let b = { s: x.h - i * g, n: 1 }; while (o.length && o.at(-1).s / o.at(-1).n > b.s / b.n) { const p = o.pop(); b = { s: b.s + p.s, n: b.n + p.n }; } o.push(b); }); let i = 0; for (const b of o) for (let j = 0; j < b.n; j++, i++) l[i].h = b.s / b.n + i * g; return l; };
 /** يوم واحد على القرص: الخط من الحساس، والنقاط من القياس اليدوي، والأحداث على الإطار */
 export function orbit(w, { recs, day, range: R, now }) {
   const H = t => (t - day) / HOUR, g = recs.filter(r => r.k === 'g'), cgm = g.filter(r => r.src === 'cgm'), man = g.filter(r => r.src !== 'cgm'), last = now && g.at(-1), pts = []; let s = base(R) + rim;
-  if (!cgm.length && man.length > 1) s += line(path(man.map(r => [H(r.t), r.v])), c('ink-2'), 1.5, 'stroke-dasharray="1 5"');
+  if (!cgm.length && man.length > 1) s += line(path(man.map(r => [H(r.t), r.v])), c('ink-2'), 2.5, 'stroke-dasharray="1 6"');
   for (const run of runs(cgm)) { if (run.length < 2) continue; for (const q of split(run.map(r => [H(r.t), r.v]), R)) { if (q.s === 'high') s += `<path d="${path(q.p)}L${[...q.p].reverse().map(x => P(rv(R.hi), x[0])).join('L')}Z" fill="${c('high-veil')}"/>`; s += line(path(q.p), G(q.s), 5); } }
   for (const r of man) if (r !== last) { const [x, y] = pol(rv(r.v), H(r.t)); s += `<circle cx="${f(x)}" cy="${f(y)}" r="7" fill="${c('surface')}" stroke="${c('surface')}" stroke-width="2"/><circle cx="${f(x)}" cy="${f(y)}" r="6" fill="${G(status(r.v, R))}"/>`; }
   if (last) { const [x, y] = pol(rv(last.v), H(last.t)); s += `<circle cx="${f(x)}" cy="${f(y)}" r="13" fill="${c('surface')}"/><circle cx="${f(x)}" cy="${f(y)}" r="9" fill="${c('amber')}"/>`; }
   for (const r of g) { const [x, y] = pol(rv(r.v), H(r.t)); pts.push({ x, y, t: `${glu(r.v)} ${unitLabel()}، ${STATUS[status(r.v, R)]}`, s: `${time(r.t)}، ${r.src === 'cgm' ? 'حساس' : 'قياس يدوي'}`, id: r.src === 'cgm' ? null : r.id }); }
-  for (const { r, e, h } of apart(recs.map(r => ({ r, e: evOf(r), h: H(r.t) })).filter(x => x.e))) { const [x, y] = pol(154, h); s += `<circle cx="${f(x)}" cy="${f(y)}" r="13.5" fill="${c('surface')}" stroke="${c('line')}"/>` + glyph(e[0], x, y, 15, c(e[1])); pts.push({ x, y, t: e[2], s: time(r.t) + (r.k === 'meal' && r.name ? '، ' + r.name : ''), id: r.id }); }
-  return ring(w, s, pts, `قرص السكر ليوم ${dateLong(day)}، ${cnt(g.length, 'قراءة')}`, { head: ['الوقت', 'السكر', 'الحالة'], rows: man.concat(cgm.filter((_, i) => i % 4 === 0)).sort((a, b) => a.t - b.t).map(r => [time(r.t), glu(r.v), STATUS[status(r.v, R)]]) });
+  const evs = apart(recs.map(r => ({ r, e: evOf(r), h: H(r.t) })).filter(x => x.e)); for (const { r, e, h } of evs) { const [x, y] = pol(154, h); s += `<circle cx="${f(x)}" cy="${f(y)}" r="16" fill="${c('chip')}" stroke="${c('field')}"/>` + glyph(e[0], x, y, 19, c(e[1])); pts.push({ x, y, t: e[2], s: time(r.t) + (r.k === 'meal' && r.name ? '، ' + r.name : ''), id: r.id }); }
+  return ring(w, s, pts, `قرص السكر ليوم ${dateLong(day)}، ${cnt(g.length, 'قراءة')}`, { head: ['الوقت', 'السكر', 'الحالة'], rows: man.concat(cgm.filter((_, i) => i % 4 === 0)).sort((a, b) => a.t - b.t).map(r => [time(r.t), glu(r.v), STATUS[status(r.v, R)]]) }, evs.map(x => x.h));
 }
 const hourName = h => digits(h % 12 || 12) + (h % 24 < 12 ? ' ص' : ' م');
 /** اليوم المعتاد: متوسط كل ساعة، والظل نصف القراءات الأوسط. القياس اليدوي نقاط منفصلة بلا خط */
@@ -62,7 +62,7 @@ const X0 = 32;
 function scale(vals, lo0, hi0, y0, y1) { const st = step50(), u = prefs.unit === 'mmol', lo = Math.min(u ? st : lo0, Math.floor(Math.min(...vals, 1e9) / st) * st), hi = Math.max(u ? Math.ceil(hi0 / st) * st : hi0, Math.ceil((Math.max(...vals, 0) - 10) / st) * st), t = []; for (let v = lo; v <= hi + .01; v += st) t.push(v); return { y: v => y0 - (v - lo) / (hi - lo) * (y0 - y1), t, name: v => digits(Math.round(fromMg(v))) }; }
 /** منحنى اليوم، وتحته الجرعات والوجبات على المحور الزمني نفسه */
 export function dayLine(w, { recs, day, range: R }) {
-  const g = recs.filter(r => r.k === 'g'), cgm = g.filter(r => r.src === 'cgm'), man = g.filter(r => r.src !== 'cgm'), ins = recs.filter(r => r.k === 'ins'), meals = recs.filter(r => r.k === 'meal'), W = w - 36, H = t => (t - day) / HOUR, x = h => X0 + h / 24 * W, Y = scale(g.map(r => r.v), 50, 250, 170, 10), pts = []; let s = R ? rect(X0, Y.y(R.hi), W, Y.y(R.lo) - Y.y(R.hi), 'in-soft', 6) : '';
+  const g = recs.filter(r => r.k === 'g'), cgm = g.filter(r => r.src === 'cgm'), man = g.filter(r => r.src !== 'cgm'), ins = recs.filter(r => r.k === 'ins'), meals = recs.filter(r => r.k === 'meal'), W = w - 36, H = t => (t - day) / HOUR, x = h => X0 + h / 24 * W, Y = scale(g.map(r => r.v), 50, 250, 170, 10), pts = []; let s = R ? rect(X0, Y.y(R.hi), W, Y.y(R.lo) - Y.y(R.hi), 'band', 6) : '';
   for (const v of Y.t) s += tx(0, Y.y(v), Y.name(v), { a: 'start' }) + rect(X0, Y.y(v), W, 1, 'line');
   if (!cgm.length && man.length > 1) s += line('M' + man.map(r => `${f(x(H(r.t)))} ${f(Y.y(r.v))}`).join('L'), c('ink-2'), 1.5, 'stroke-dasharray="1 5"');
   for (const run of runs(cgm)) if (run.length > 1) for (const q of split(run.map(r => [H(r.t), r.v]), R)) s += line('M' + q.p.map(p => `${f(x(p[0]))} ${f(Y.y(p[1]))}`).join('L'), G(q.s), 3.5);
@@ -73,11 +73,11 @@ export function dayLine(w, { recs, day, range: R }) {
   lane(200, 'الإنسولين (وحدة)', ins.map(r => [r, r.dose, 2.8, r.role === 'basal' ? 'basal' : 'rapid', `${num(r.dose, 2)} وحدة ${r.name}`])); lane(254, 'الوجبات (جم)', meals.map(r => [r, r.carbs, .38, 'meal', `${MEAL[r.cat] || 'وجبة'}: ${num(r.carbs, 0)} جم`]));
   return { svg: wrap(w, 310, s, `منحنى السكر ليوم ${dateLong(day)}`), pts };
 }
-const cols = (w, n) => { const st = (w - X0 + 1.2) / n, bw = Math.min(12, st * .58); return { bw, x: i => X0 + i * st + (st - bw) / 2 - (st - bw) * .0455 }; };
-const dayNames = (days, K, y) => { const k = Math.ceil(days.length / 7); return days.map((d, i) => i % k ? '' : tx(K.x(i) + K.bw / 2, y, days.length > 31 ? dateShort(d.t) : days.length <= 7 ? weekday(d.t) : digits(new Date(d.t).getDate()))).join(''); };
+const cols = (w, n) => { const st = (w - X0 + 1.2) / n, bw = Math.min(20, st * .58); return { bw, x: i => X0 + i * st + (st - bw) / 2 - (st - bw) * .0455 }; };
+const dayNames = (days, K, y) => { const k = Math.ceil(days.length / 7); return days.map((d, i) => i % k ? '' : tx(K.x(i) + K.bw / 2, y, days.length > 31 ? dateShort(d.t) : days.length <= 7 ? weekday(d.t).replace(/^ال/, '') : digits(new Date(d.t).getDate()), { s: days.length <= 7 ? 12 : 13 })).join(''); };
 /** متوسط كل يوم مع عمود من أدنى إلى أعلى قراءة */
 export function dailyChart(w, { days, range: R }) {
-  const D = days.filter(d => d.n), Y = scale(D.flatMap(d => [d.min, d.max]), 50, 300, 160, 10), K = cols(w, days.length), pts = [], r = Math.min(5, K.bw / 2 + 1); let s = R ? rect(X0, Y.y(R.hi), w - X0, Y.y(R.lo) - Y.y(R.hi), 'in-soft', 6) : '';
+  const D = days.filter(d => d.n), Y = scale(D.flatMap(d => [d.min, d.max]), 50, 300, 160, 10), K = cols(w, days.length), pts = [], r = Math.min(5, K.bw / 2 + 1); let s = R ? rect(X0, Y.y(R.hi), w - X0, Y.y(R.lo) - Y.y(R.hi), 'band', 6) : '';
   for (const v of Y.t) s += tx(0, Y.y(v), Y.name(v), { a: 'start' });
   days.forEach((d, i) => { if (!d.n) return; const a = K.x(i) + K.bw / 2, y = Y.y(d.mean); s += rect(K.x(i), Y.y(d.max), K.bw, Math.max(K.bw, Y.y(d.min) - Y.y(d.max)), 'night', f(K.bw / 2)) + `<circle cx="${f(a)}" cy="${f(y)}" r="${f(r + 2)}" fill="${c('surface')}"/><circle cx="${f(a)}" cy="${f(y)}" r="${f(r)}" fill="${G(status(d.mean, R))}"/>`; pts.push({ x: a, y, t: `متوسط ${glu(d.mean)}`, s: `${dateShort(d.t)}: من ${glu(d.min)} إلى ${glu(d.max)}، ${cnt(d.n, 'قراءة')}`, day: d.t }); });
   return { svg: wrap(w, 190, s + dayNames(days, K, 180), 'متوسط السكر اليومي'), pts, head: ['اليوم', 'المتوسط', 'الأدنى', 'الأعلى', 'القراءات'], rows: D.map(d => [dateShort(d.t), glu(d.mean), glu(d.min), glu(d.max), num(d.n)]) };

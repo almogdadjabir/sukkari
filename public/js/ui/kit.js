@@ -38,7 +38,9 @@ const I = {
 export const icon = (n, s = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ''}</svg>`;
 /** الأيقونة نفسها داخل رسم SVG، ومركزها عند x و y */
 export const glyph = (n, x, y, s, c) => `<g transform="translate(${(x - s / 2).toFixed(2)} ${(y - s / 2).toFixed(2)}) scale(${s / 24})" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[n] || ''}</g>`;
-export const avatar = (c, s = 44, inv) => c.photo ? `<img class="av" style="--s:${s}px" src="${esc(c.photo.startsWith('data:') ? c.photo : '/_blob/' + c.photo)}" alt="">` : `<span class="av c-${esc(c.color || 'teal')}${inv ? ' inv' : ''}" style="--s:${s}px" aria-hidden="true">${esc([...c.name.trim()][0] || '؟')}</span>`;
+/** طفلان يبدأ اسماهما بالحرف نفسه: حرفان بدل حرف حتى لا يختلطا */
+const initials = n => { const l = [...n.trim()]; return l.slice(0, prefs.twins?.has(l[0]) ? 2 : 1).join('') || '؟'; };
+export const avatar = (c, s = 44, inv) => c.photo ? `<img class="av" style="--s:${s}px" src="${esc(c.photo.startsWith('data:') ? c.photo : '/_blob/' + c.photo)}" alt="">` : `<span class="av c-${esc(c.color || 'teal')}${inv ? ' inv' : ''}" style="--s:${s}px" aria-hidden="true">${esc(initials(c.name))}</span>`;
 export const pill = (s, label) => `<span class="pill ${s}">${icon({ low: 'low', high: 'up', in: 'check' }[s] || 'drop', 16)}${esc(label)}</span>`;
 
 export const field = (label, html, hint = '') => `<label class="f"><span>${label}</span>${html}${hint ? `<small>${hint}</small>` : ''}</label>`;
